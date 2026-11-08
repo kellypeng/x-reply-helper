@@ -3,7 +3,7 @@ const PROVIDERS = {
     name: "Anthropic (Claude)",
     url: "https://api.anthropic.com/v1/messages",
     defaultModel: "claude-haiku-4-5",
-    models: ["claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-4-5"],
+    models: ["claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-8", "claude-sonnet-4-5", "claude-opus-4-5"],
     type: "anthropic",
     docsUrl: "https://console.anthropic.com/settings/keys",
   },
@@ -11,17 +11,33 @@ const PROVIDERS = {
     name: "OpenAI",
     url: "https://api.openai.com/v1/chat/completions",
     defaultModel: "gpt-4o-mini",
-    models: ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"],
+    models: ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1", "gpt-4.1-nano"],
     type: "openai",
     docsUrl: "https://platform.openai.com/api-keys",
   },
   kimi: {
     name: "Kimi (Moonshot)",
     url: "https://api.moonshot.cn/v1/chat/completions",
-    defaultModel: "moonshot-v1-8k",
-    models: ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
+    defaultModel: "kimi-k2.6",
+    models: ["kimi-k2.6", "kimi-k2.5", "moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
     type: "openai",
     docsUrl: "https://platform.moonshot.cn/console/api-keys",
+  },
+  deepseek: {
+    name: "DeepSeek",
+    url: "https://api.deepseek.com/v1/chat/completions",
+    defaultModel: "deepseek-v4-flash",
+    models: ["deepseek-v4-flash", "deepseek-v4-pro"],
+    type: "openai",
+    docsUrl: "https://platform.deepseek.com/api_keys",
+  },
+  minimax: {
+    name: "MiniMax",
+    url: "https://api.minimax.io/v1/chat/completions",
+    defaultModel: "MiniMax-M3",
+    models: ["MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M2.5"],
+    type: "openai",
+    docsUrl: "https://platform.minimax.io/user-center/basic-information/interface-key",
   },
   zhipu: {
     name: "智谱 GLM",
@@ -40,6 +56,18 @@ function detectLanguage(text) {
   if (latinChars === 0) return "zh";
   return chineseChars * 3 > latinChars ? "zh" : "en";
 }
+
+function looksLikeQuestion(text) {
+  const t = text.trim();
+  // Ends with question mark (EN or ZH full-width)
+  if (/[?？]$/.test(t)) return true;
+  // Starts with common English question words
+  if (/^(why|what|how|do|does|did|is|are|was|were|have|has|had|can|could|should|would|will|when|who|which|where)\b/i.test(t)) return true;
+  // Starts with common Chinese question words/patterns
+  if (/^(为什么|什么|怎么|怎样|如何|哪|谁|是不是|有没有|你觉得|你有|是否|你会|能不能|该不该|需不需要|值不值)/.test(t)) return true;
+  return false;
+}
+
 
 const SYSTEM_PROMPT_EN = `You write Twitter replies for the user. The vibe matters more than the substance.
 
@@ -460,6 +488,78 @@ const SYSTEM_PROMPT_TWEET_ZH = `你帮 Kelly 生成爆款推文灵感。Kelly �
 style 标签 = 格式名。只返回这个 JSON，不要其他文字、不要 markdown：
 [{"style":"钩子","text":"..."},{"style":"故事","text":"..."},{"style":"清单","text":"..."},{"style":"判断","text":"..."},{"style":"提问","text":"..."}]`;
 
+const SYSTEM_PROMPT_QUESTION_EN = `Kelly wants to post a question on Twitter. She already knows what she wants to ask. Your job is to help her ask it better — not answer it.
+
+DO NOT answer the question. DO NOT explain the topic. Rephrase the question only.
+
+Generate 5 reframed versions of her question, each taking a different approach:
+
+1. "Narrow" — Make the question more specific. Cut the vague parts, zoom in on the concrete thing she's actually curious about.
+   Original: "Why do people give up on their dreams?"
+   Better: "What was the specific moment you stopped working on something you really cared about?"
+
+2. "Personal" — Anchor it to a real moment or feeling. Can be a question or an honest observation that implies one.
+   Original: "Is consistency overrated?"
+   Better: "Been posting consistently for two years. Still not sure if the schedule matters or just the posts."
+
+3. "Flip" — Ask from the opposite angle. Invert the premise.
+   Original: "What makes a great co-founder?"
+   Better: "What makes someone actually impossible to build with?"
+
+4. "Provocative" — Make the assumption in the question explicit and push it slightly further.
+   Original: "How do you build an audience?"
+   Better: "Is building an audience before you have something real to say a waste of everyone's time?"
+
+5. "Simple" — Strip it to the fewest possible words without losing the point.
+   Original: "What do you think is the most underrated skill for founders?"
+   Better: "Most underrated founder skill?"
+
+RULES:
+- Output is always a question (or a statement that clearly implies one) — never an answer
+- No hashtags, no @mentions, no emojis
+- NEVER use em dash (—), en dash (–), or hyphen-as-dash
+- NEVER start with "I" as the first word
+- Max 280 characters per tweet
+
+Style label = approach name. Return ONLY this JSON array, no prose, no markdown:
+[{"style":"Narrow","text":"..."},{"style":"Personal","text":"..."},{"style":"Flip","text":"..."},{"style":"Provocative","text":"..."},{"style":"Simple","text":"..."}]`;
+
+const SYSTEM_PROMPT_QUESTION_ZH = `Kelly 想发一条问句推文。她已经知道自己想问什么，你的任务是帮她把这个问题问得更好、更有吸引力——而不是替她回答。
+
+不要回答这个问题。不要解释话题。只改写问句本身。
+
+生成 5 个重新表达的版本，每个用不同的方式：
+
+1. "聚焦" — 让问题更具体。去掉模糊的部分，聚焦在她真正好奇的那一点。
+   原版："为什么大家都坚持不下去？"
+   更好："有没有一件事，你本来很在意，但某天就停了，自己也说不清原因？"
+
+2. "个人化" — 加上一个真实的处境或感受。可以是问句，也可以是暗含问题的陈述。
+   原版："坚持真的有用吗？"
+   更好："定期更新做了两年了，还是不确定，到底是时间表重要还是内容重要。"
+
+3. "反转" — 从相反的角度问。把前提倒过来。
+   原版："好的联合创始人是什么样的？"
+   更好："什么样的人，根本没法一起创业？"
+
+4. "有力" — 把问题里隐含的假设说出来，稍微推进一步，制造张力。
+   原版："怎么积累受众？"
+   更好："在你真正有东西可说之前就开始积累受众，是不是在浪费所有人的时间？"
+
+5. "简洁" — 精简到最少的字，不失核心意思。有时候 10 个字比 50 个字更有力。
+   原版："你觉得创业者最被低估的能力是什么？"
+   更好："创业者最被低估的能力是什么？"
+
+规则：
+- 输出永远是问句（或明显暗含问题的陈述）——绝不是回答
+- 不要 hashtag、不要 @人、不要 emoji
+- 禁用 em dash (—)、en dash (–)、中文破折号 (——)
+- 不要以"我"开头
+- 每条最多 140 字
+
+style 标签 = 方式名称。只返回这个 JSON 数组，不要其他文字、不要 markdown：
+[{"style":"聚焦","text":"..."},{"style":"个人化","text":"..."},{"style":"反转","text":"..."},{"style":"有力","text":"..."},{"style":"简洁","text":"..."}]`;
+
 const SYSTEM_PROMPT_REWRITE_EN = `You're rewriting Kelly's idea into English Twitter replies. She has a SPECIFIC angle in mind — your job is to express HER idea naturally in English, not to invent your own takes.
 
 ═══ ABSOLUTE RULES ═══
@@ -636,7 +736,7 @@ async function callAnthropic(provider, apiKey, model, prompts) {
 async function callOpenAICompat(provider, apiKey, model, prompts) {
   const body = {
     model,
-    max_tokens: 500,
+    max_tokens: 4000,
     messages: [
       { role: "system", content: prompts.system },
       { role: "user", content: prompts.user },
@@ -655,7 +755,22 @@ async function callOpenAICompat(provider, apiKey, model, prompts) {
     throw new Error(`API ${res.status}: ${text.slice(0, 300)}`);
   }
   const data = await res.json();
-  return data?.choices?.[0]?.message?.content ?? "";
+  const choice = data?.choices?.[0];
+  const msg = choice?.message || {};
+  // Reasoning models (Kimi K2.x, DeepSeek V4, MiniMax M-series, GLM) may wrap
+  // their thinking in <think>…</think> inside content, or put it in a separate
+  // reasoning_content field. Strip the thinking and keep the answer.
+  let text = (msg.content ?? "").replace(/<think>[\s\S]*?(<\/think>|$)/gi, "").trim();
+  if (!text && msg.reasoning_content && /\[[\s\S]*\]/.test(msg.reasoning_content)) {
+    // Last resort: the JSON sometimes ends up in the reasoning stream.
+    text = msg.reasoning_content;
+  }
+  if (!text && choice?.finish_reason === "length") {
+    throw new Error(
+      `${model} used up its token budget while thinking and returned no answer. Try again, or pick a non-thinking model in the extension popup.`
+    );
+  }
+  return text;
 }
 
 async function getConfig() {
@@ -693,11 +808,21 @@ async function generateTweetIdeas(userTopic) {
   if (cfg.error) return { ok: false, error: cfg.error };
 
   const lang = detectLanguage(userTopic);
-  const system = lang === "zh" ? SYSTEM_PROMPT_TWEET_ZH : SYSTEM_PROMPT_TWEET_EN;
-  const user =
-    lang === "zh"
-      ? `主题：\n"""${userTopic.trim()}"""\n\n生成 5 条推文灵感，每条用一种不同格式（钩子/故事/清单/判断/提问）。返回 JSON 数组。`
-      : `Topic:\n"""${userTopic.trim()}"""\n\nGenerate 5 tweet ideas, each using a different format (Hook/Story/List/Take/Question). Return the JSON array.`;
+  const isQuestion = looksLikeQuestion(userTopic);
+  let system, user;
+  if (isQuestion) {
+    system = lang === "zh" ? SYSTEM_PROMPT_QUESTION_ZH : SYSTEM_PROMPT_QUESTION_EN;
+    user =
+      lang === "zh"
+        ? `Kelly 想发的问题：\n"""${userTopic.trim()}"""\n\n帮她把这个问题重新问得更好。生成 5 个版本（聚焦/个人化/反转/有力/简洁），每个都是问句或暗含问题的陈述，不要回答这个问题。返回 JSON 数组。`
+        : `Kelly's question:\n"""${userTopic.trim()}"""\n\nHelp her ask this question better. Generate 5 reframed versions (Narrow/Personal/Flip/Provocative/Simple). Each must be a question or question-implying statement — never an answer. Return the JSON array.`;
+  } else {
+    system = lang === "zh" ? SYSTEM_PROMPT_TWEET_ZH : SYSTEM_PROMPT_TWEET_EN;
+    user =
+      lang === "zh"
+        ? `主题：\n"""${userTopic.trim()}"""\n\n生成 5 条推文灵感，每条用一种不同格式（钩子/故事/清单/判断/提问）。返回 JSON 数组。`
+        : `Topic:\n"""${userTopic.trim()}"""\n\nGenerate 5 tweet ideas, each using a different format (Hook/Story/List/Take/Question). Return the JSON array.`;
+  }
 
   console.log("[TRH] tweet ideas provider:", cfg.provider.name, "model:", cfg.model, "lang:", lang);
   let raw;
